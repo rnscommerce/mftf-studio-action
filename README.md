@@ -30,6 +30,7 @@ project's profile, or from `MAGENTO_BASE_URL` under `env`.
 | `magento-version` | The Magento version the instance runs. Leave it out for a project that tests something else    |
 | `tests`           | Tests or suites to run, by name with a space between them. Without it, the project's own tests |
 | `profile`         | The profile to run with. Without it, the project's default                                     |
+| `options`         | Run options as JSON, such as `{"viewport": "mobile", "timeout": 60}`                            |
 | `project`         | The project's folder. Without it, the repository                                               |
 | `studio-version`  | The MFTF Studio release to run with, by its tag. Without it, `v0.1.27-linux`                   |
 

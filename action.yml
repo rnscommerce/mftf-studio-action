@@ -15,6 +15,9 @@ inputs:
   profile:
     description: The profile to run with. Leave it out for the project's default.
     default: ''
+  options:
+    description: "The run options, as JSON: viewport (desktop, tablet or mobile), timeout in seconds, stepDelay in milliseconds and runSkipped. Leave it out for the defaults."
+    default: ''
   project:
     description: The project's folder.
     default: .
@@ -65,6 +68,18 @@ runs:
         gh release download $VERSION --repo rnscommerce/mftf-studio --pattern '*.AppImage' \
           --output "$RUNNER_TEMP/mftf-studio" --clobber
         chmod +x "$RUNNER_TEMP/mftf-studio"
+
+    - name: Run options
+      if: inputs.options != ''
+      shell: bash
+      env:
+        OPTIONS: ${{ inputs.options }}
+        PROJECT: ${{ inputs.project }}
+      run: |
+        mkdir -p "$PROJECT/.studio"
+        jq -n --argjson options "$OPTIONS" \
+          '{runOptions: ({viewport: "desktop", stepDelay: 0} + ($options | {viewport, stepDelay, timeout, runSkipped} | with_entries(select(.value != null))))}' \
+          > "$PROJECT/.studio/project-state.json"
 
     - name: Tests
       shell: bash
