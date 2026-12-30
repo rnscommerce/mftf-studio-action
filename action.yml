@@ -1,0 +1,124 @@
+name: MFTF Studio
+description: Runs a project's MFTF tests against a Magento or Adobe Commerce instance
+author: RNS Commerce
+branding:
+  icon: check-circle
+  color: orange
+
+inputs:
+  magento-version:
+    description: The Magento version the instance runs, such as 2.4.8-p5. Its Action Groups, pages and data are what the tests can use. Leave it out where the project tests something other than Magento.
+    default: ''
+  tests:
+    description: The tests or suites to run, by name with a space between them. Leave it out to run the project's own tests.
+    default: ''
+  profile:
+    description: The profile to run with. Leave it out for the project's default.
+    default: ''
+  project:
+    description: The project's folder.
+    default: .
+  studio-version:
+    description: The MFTF Studio version to run with, by its release's tag.
+    default: v0.1.27-linux
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache/restore@v6
+      id: code
+      if: inputs.magento-version != ''
+      with:
+        path: ~/.mftf-studio-action/magento
+        key: mftf-studio-magento-${{ inputs.magento-version }}
+
+    # The packages come from the internet, so what installs them is not given the job's secrets.
+    - name: Magento's code
+      if: inputs.magento-version != '' && steps.code.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        VERSION: ${{ inputs.magento-version }}
+      run: |
+        env -i PATH="$PATH" HOME="$HOME" VERSION="$VERSION" bash -eo pipefail <<'INSTALL'
+        mirror=https://mirror.mage-os.org/
+        code="$HOME/.mftf-studio-action/magento"
+        composer create-project --no-interaction --no-install --repository-url="$mirror" \
+          "magento/project-community-edition:$VERSION" "$code"
+        cd "$code"
+        jq --arg url "$mirror" '.repositories = [{type: "composer", url: $url}] | .config.audit = {"block-insecure": false}' \
+          composer.json > composer.new && mv composer.new composer.json
+        composer install --no-interaction --no-dev --no-scripts --ignore-platform-reqs --no-progress
+        INSTALL
+
+    - uses: actions/cache/save@v6
+      if: inputs.magento-version != '' && steps.code.outputs.cache-hit != 'true'
+      with:
+        path: ~/.mftf-studio-action/magento
+        key: mftf-studio-magento-${{ inputs.magento-version }}
+
+    - name: MFTF Studio
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        VERSION: ${{ inputs.studio-version }}
+      run: |
+        gh release download $VERSION --repo rnscommerce/mftf-studio --pattern '*.AppImage' \
+          --output "$RUNNER_TEMP/mftf-studio" --clobber
+        chmod +x "$RUNNER_TEMP/mftf-studio"
+
+    - name: Tests
+      shell: bash
+      env:
+        MAGENTO_BP: ${{ inputs.magento-version != '' && '~/.mftf-studio-action/magento' || '' }}
+        TESTS: ${{ inputs.tests }}
+        PROFILE: ${{ inputs.profile }}
+        PROJECT: ${{ inputs.project }}
+      run: |
+        rm -rf "$RUNNER_TEMP/mftf-results"
+        read -ra tests <<< "$TESTS"
+        "$RUNNER_TEMP/mftf-studio" run "$(realpath "$PROJECT")" "${tests[@]}" \
+          ${PROFILE:+--profile "$PROFILE"} --results "$RUNNER_TEMP/mftf-results"
+
+    - name: Report
+      id: report
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/report.mjs" "$RUNNER_TEMP/mftf-results" "$RUNNER_TEMP/test-report-${{ github.job }}.html"
+
+    - uses: actions/upload-artifact@v7
+      id: page
+      if: ${{ !cancelled() && steps.report.outputs.page != '' }}
+      with:
+        path: ${{ steps.report.outputs.page }}
+        archive: false
+        overwrite: true
+
+    - name: Link to the report
+      if: ${{ !cancelled() && steps.page.outputs.artifact-url != '' }}
+      shell: bash
+      env:
+        URL: ${{ steps.page.outputs.artifact-url }}
+      run: echo "[Open the report, with a screenshot of each failure]($URL)" >> "$GITHUB_STEP_SUMMARY"
+
+    # What Studio opens as a run of its own: no settings and no credentials are in these folders.
+    - name: The run, for Studio
+      id: record
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        PROJECT: ${{ inputs.project }}
+      run: |
+        cd "$PROJECT/.studio"
+        folders=()
+        for folder in jobs workspaces/*/tests/_output/allure-runs; do [ -d "$folder" ] && folders+=("$folder"); done
+        [ ${#folders[@]} -gt 0 ] || exit 0
+        tar czf "$RUNNER_TEMP/mftf-studio-run.tgz" "${folders[@]}"
+        tar tzf "$RUNNER_TEMP/mftf-studio-run.tgz"
+        echo "file=$RUNNER_TEMP/mftf-studio-run.tgz" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/upload-artifact@v7
+      if: ${{ !cancelled() && steps.record.outputs.file != '' }}
+      with:
+        path: ${{ steps.record.outputs.file }}
+        archive: false
+        overwrite: true
