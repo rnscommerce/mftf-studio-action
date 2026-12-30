@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: rnscommerce/mftf-studio-action@v1
+      - uses: rnscommerce/mftf-studio-action@v1.1
         with:
           magento-version: 2.4.8-p5
         env:
