@@ -7,7 +7,7 @@ branding:
 
 inputs:
   magento-version:
-    description: The Magento version the instance runs, such as 2.4.8-p5. Its Action Groups, pages and data are what the tests can use. Leave it out where the project tests something other than Magento.
+    description: The Magento version the instance runs, such as 2.4.8-p5. Its Action Groups, pages and data are what the tests can use. Not used where the profile names the instance's own repository. Leave it out where the project tests something other than Magento.
     default: ''
   tests:
     description: The tests or suites to run, by name with a space between them. Leave it out to run the project's own tests.
@@ -21,6 +21,9 @@ inputs:
   project:
     description: The project's folder.
     default: .
+  check:
+    description: Whether to try what a run needs, and run no test.
+    default: 'false'
   studio-version:
     description: The MFTF Studio version to run with, by its release's tag.
     default: v0.1.27-linux
@@ -28,16 +31,80 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Check
+      if: inputs.check == 'true'
+      shell: bash
+      env:
+        PROFILE: ${{ inputs.profile }}
+        PROJECT: ${{ inputs.project }}
+      run: node "$GITHUB_ACTION_PATH/check.mjs" "$PROJECT" "$PROFILE" "$RUNNER_TEMP/mftf-studio-check.json"
+
+    - uses: actions/upload-artifact@v7
+      if: inputs.check == 'true'
+      with:
+        path: ${{ runner.temp }}/mftf-studio-check.json
+        archive: false
+        overwrite: true
+
+    - name: Magento's repository
+      id: own
+      if: inputs.check != 'true'
+      shell: bash
+      env:
+        PROFILE: ${{ inputs.profile }}
+        PROJECT: ${{ inputs.project }}
+      run: node "$GITHUB_ACTION_PATH/magento.mjs" "$PROJECT" "$PROFILE" "$HOME/.mftf-studio-action/instance"
+
+    # Anyone who can open a pull request on a public repository can read its cache, and this code is not public.
+    - uses: actions/cache/restore@v6
+      id: packages
+      if: steps.own.outputs.packages != '' && github.event.repository.private
+      with:
+        path: ~/.mftf-studio-action/instance/vendor
+        key: mftf-studio-packages-${{ steps.own.outputs.packages }}
+
+    # Plugins and scripts are left out: they are the packages' own code, and nothing here needs what they do.
+    - name: Magento's packages
+      if: steps.own.outputs.packages != '' && steps.packages.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        env -i PATH="$PATH" HOME="$HOME" COMPOSER_AUTH="$COMPOSER_AUTH" SUMMARY="$GITHUB_STEP_SUMMARY" bash -eo pipefail <<'INSTALL'
+        [ -n "$COMPOSER_AUTH" ] || unset COMPOSER_AUTH
+        cd "$HOME/.mftf-studio-action/instance"
+        composer install --no-interaction --no-dev --no-scripts --no-plugins --ignore-platform-reqs --no-progress && exit
+        said="Magento's packages could not be installed. Where one wants a login, this repository needs it in a secret named COMPOSER_AUTH."
+        echo "::error title=No Magento to test with::$said"
+        printf '### No test was run\n\n%s\n' "$said" >> "$SUMMARY"
+        exit 1
+        INSTALL
+
+    - uses: actions/cache/save@v6
+      if: steps.own.outputs.packages != '' && steps.packages.outputs.cache-hit != 'true' && github.event.repository.private
+      with:
+        path: ~/.mftf-studio-action/instance/vendor
+        key: mftf-studio-packages-${{ steps.own.outputs.packages }}
+
+    # What a repository leaves out because Composer's plugin for Magento writes it.
+    - name: Magento's own files
+      if: steps.own.outputs.packages != ''
+      shell: bash
+      run: |
+        cd ~/.mftf-studio-action/instance
+        for base in vendor/magento/magento2-*base; do
+          [ ! -d "$base" ] || cp -r --update=none "$base/." .
+        done
+        [ -f app/etc/vendor_path.php ] || echo "<?php return './vendor';" > app/etc/vendor_path.php
+
     - uses: actions/cache/restore@v6
       id: code
-      if: inputs.magento-version != ''
+      if: inputs.check != 'true' && steps.own.outputs.packages == '' && inputs.magento-version != ''
       with:
         path: ~/.mftf-studio-action/magento
         key: mftf-studio-magento-${{ inputs.magento-version }}
 
     # The packages come from the internet, so what installs them is not given the job's secrets.
     - name: Magento's code
-      if: inputs.magento-version != '' && steps.code.outputs.cache-hit != 'true'
+      if: inputs.check != 'true' && steps.own.outputs.packages == '' && inputs.magento-version != '' && steps.code.outputs.cache-hit != 'true'
       shell: bash
       env:
         VERSION: ${{ inputs.magento-version }}
@@ -54,12 +121,13 @@ runs:
         INSTALL
 
     - uses: actions/cache/save@v6
-      if: inputs.magento-version != '' && steps.code.outputs.cache-hit != 'true'
+      if: inputs.check != 'true' && steps.own.outputs.packages == '' && inputs.magento-version != '' && steps.code.outputs.cache-hit != 'true'
       with:
         path: ~/.mftf-studio-action/magento
         key: mftf-studio-magento-${{ inputs.magento-version }}
 
     - name: MFTF Studio
+      if: inputs.check != 'true'
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
@@ -70,7 +138,7 @@ runs:
         chmod +x "$RUNNER_TEMP/mftf-studio"
 
     - name: Run options
-      if: inputs.options != ''
+      if: inputs.check != 'true' && inputs.options != ''
       shell: bash
       env:
         OPTIONS: ${{ inputs.options }}
@@ -82,9 +150,14 @@ runs:
           > "$PROJECT/.studio/project-state.json"
 
     - name: Tests
+      id: tests
+      if: inputs.check != 'true'
       shell: bash
       env:
-        MAGENTO_BP: ${{ inputs.magento-version != '' && '~/.mftf-studio-action/magento' || '' }}
+        # The tests have no use for what read the code.
+        MAGENTO_REPOSITORY_KEY: ''
+        COMPOSER_AUTH: ''
+        MAGENTO_BP: ${{ steps.own.outputs.packages != '' && '~/.mftf-studio-action/instance' || inputs.magento-version != '' && '~/.mftf-studio-action/magento' || '' }}
         TESTS: ${{ inputs.tests }}
         PROFILE: ${{ inputs.profile }}
         PROJECT: ${{ inputs.project }}
@@ -96,7 +169,7 @@ runs:
 
     - name: Report
       id: report
-      if: ${{ !cancelled() }}
+      if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
       shell: bash
       run: node "$GITHUB_ACTION_PATH/report.mjs" "$RUNNER_TEMP/mftf-results" "$RUNNER_TEMP/test-report-${{ github.job }}.html"
 
@@ -118,7 +191,7 @@ runs:
     # What Studio opens as a run of its own: no settings and no credentials are in these folders.
     - name: The run, for Studio
       id: record
-      if: ${{ !cancelled() }}
+      if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
       shell: bash
       env:
         PROJECT: ${{ inputs.project }}
