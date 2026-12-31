@@ -29,12 +29,15 @@ export const json = (text) => {
   }
 };
 
+/** Magento's host refuses a download to anything that is not Composer, whatever its login. */
+const COMPOSER = { 'User-Agent': 'Composer/2 (mftf-studio-action)' };
+
 /** Whether a host gives what is asked of it: as anyone, or signed in with the login the run was given. */
 async function loginState(url, login) {
-  const open = await asked(url, { method: 'HEAD' });
+  const open = await asked(url, { method: 'HEAD', headers: COMPOSER });
   if (open?.ok) return 'open';
   if (login === null) return open === null ? 'unreachable' : 'missing';
-  const mine = await asked(url, { method: 'HEAD', headers: { Authorization: login } });
+  const mine = await asked(url, { method: 'HEAD', headers: { ...COMPOSER, Authorization: login } });
   return mine === null ? 'unreachable' : mine.ok ? 'ok' : 'refused';
 }
 

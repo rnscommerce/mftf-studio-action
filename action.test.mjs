@@ -18,6 +18,8 @@ before(async () => {
     request.on('end', () => {
       const say = (status, message) => answer.writeHead(status).end(JSON.stringify(message));
       const { username, password, otp } = body === '' ? {} : JSON.parse(body);
+      // As repo.magento.com does.
+      if (request.url === '/closed.zip' && !request.headers['user-agent'].startsWith('Composer/')) return say(403, {});
       if (request.url === '/closed.zip') return say(request.headers.authorization === basic('me', 'right') ? 200 : 401, {});
       if (request.url === '/staging/') return say(request.headers.authorization === basic('team', 'pass') ? 200 : 401, {});
       if (request.url === '/broken/') return say(503, {});
