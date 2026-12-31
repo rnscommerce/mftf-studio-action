@@ -20,11 +20,12 @@ export const asked = (url, { headers = {}, ...rest } = {}) =>
     ...rest,
   }).catch(() => null);
 
-const json = (text) => {
+/** What a text holds as JSON, or null where it is none. */
+export const json = (text) => {
   try {
-    return JSON.parse(text);
+    return JSON.parse(text ?? '');
   } catch {
-    return {};
+    return null;
   }
 };
 
@@ -37,10 +38,10 @@ async function loginState(url, login) {
   return mine === null ? 'unreachable' : mine.ok ? 'ok' : 'refused';
 }
 
-/** Each host that wants a login for what Composer downloads, and what it said to the one given. */
+/** Each host that wants a login for what Composer downloads, and what it said to the one given. A null `given` is a secret that holds no JSON. */
 export async function loginsOf({ composer, lock, held, given }) {
   const auth = {};
-  for (const kind of ['http-basic', 'bearer', 'github-oauth']) auth[kind] = { ...held[kind], ...given[kind] };
+  for (const kind of ['http-basic', 'bearer', 'github-oauth']) auth[kind] = { ...held[kind], ...given?.[kind] };
   const found = await Promise.all([
     ...downloadsOf(lock).map(async ({ host, url }) => ({ host, state: await loginState(url, loginFor(host, auth)) })),
     ...packageRepositoriesOf(composer).map(async (name) => {
@@ -55,7 +56,7 @@ export async function loginsOf({ composer, lock, held, given }) {
   // One repository of a host that is refused is what the host is said to be.
   for (const { host, state } of found)
     if (state !== 'open' && [undefined, 'ok'].includes(wanted.get(host))) wanted.set(host, state);
-  return [...wanted].map(([host, state]) => ({ host, state }));
+  return [...wanted].map(([host, state]) => ({ host, state: given === null ? 'unreadable' : state }));
 }
 
 /** The site's address, and the header for a name and password it can carry. */
@@ -87,7 +88,7 @@ export async function adminState(address, { username, password, secret }) {
     asked(`${base}rest/V1/${at}`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const plain = await post('integration/admin/token', { username, password });
   if (plain?.ok) return 'ok';
-  const { message } = json((await plain?.text().catch(() => '')) ?? '');
+  const { message } = json(await plain?.text().catch(() => '')) ?? {};
   // Anything but Magento's own words is something in front of it answering.
   if (typeof message !== 'string') return 'no-answer';
   if (!/2fa|two-factor/i.test(message)) return plain.status === 401 ? 'refused' : 'no-answer';
@@ -99,7 +100,7 @@ export async function adminState(address, { username, password, secret }) {
 async function check(project, profile) {
   const { application, repository, branch, site } = settingsOf(project, profile);
   const magento = application !== 'other';
-  const found = { repository: null, logins: [], site: { address: site, ...(await siteState(site)) }, admin: null };
+  const found = { repository: null, logins: [], site: await siteState(site), admin: null };
   if (magento && repository !== '') {
     const folder = mkdtempSync(path.join(os.tmpdir(), 'magento-look-'));
     try {
@@ -107,10 +108,10 @@ async function check(project, profile) {
       found.repository = problem ?? (files['composer.json'] === null ? 'no-composer' : 'ok');
       if (found.repository === 'ok')
         found.logins = await loginsOf({
-          composer: json(files['composer.json']),
-          lock: json(files['composer.lock']),
-          held: json(files['auth.json']),
-          given: json(process.env.COMPOSER_AUTH ?? ''),
+          composer: json(files['composer.json']) ?? {},
+          lock: json(files['composer.lock']) ?? {},
+          held: json(files['auth.json']) ?? {},
+          given: (process.env.COMPOSER_AUTH ?? '') === '' ? {} : json(process.env.COMPOSER_AUTH),
         });
     } finally {
       rmSync(folder, { recursive: true, force: true });
@@ -134,6 +135,7 @@ const SAID = {
   'no-second-factor': 'OTP_SHARED_SECRET is missing',
   'second-factor-refused': 'OTP_SHARED_SECRET was refused',
   'no-answer': 'Could not be tried',
+  unreadable: 'COMPOSER_AUTH holds no JSON',
   unreachable: 'Not reached',
 };
 

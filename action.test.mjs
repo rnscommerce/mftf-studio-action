@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { adminState, loginsOf, siteState } from './check.mjs';
+import { adminState, json, loginsOf, siteState } from './check.mjs';
 import { cloned } from './git.mjs';
 import { addressOf, codeOf, downloadsOf, envIn, packageRepositoriesOf, settingsOf } from './project.mjs';
 
@@ -78,7 +78,14 @@ test('a login is said to be ready, refused or missing, and one nobody asks for i
   assert.equal(await state({}, login('right')), 'ok');
   assert.equal(await state(login('wrong')), 'refused');
   assert.equal(await state({}), 'missing');
+  assert.equal(await state(null), 'unreadable');
   assert.deepEqual(await loginsOf({ composer: {}, lock: { packages: [{ name: 'a', dist: { url: `${at}open.zip` } }] }, held: {}, given: {} }), []);
+});
+
+test('a file that is not there holds no JSON', () => {
+  assert.equal(json(null), null);
+  assert.equal(json('{'), null);
+  assert.deepEqual(json('{"a":1}'), { a: 1 });
 });
 
 test('a site is reached, with the name and password its address can carry', async () => {
