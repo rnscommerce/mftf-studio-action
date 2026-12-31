@@ -93,6 +93,7 @@ runs:
         for base in vendor/magento/magento2-*base; do
           [ ! -d "$base" ] || cp -rn "$base/." .
         done
+        [ -f app/etc/vendor_path.php ] || echo "<?php return './vendor';" > app/etc/vendor_path.php
 
     - uses: actions/cache/restore@v6
       id: code
